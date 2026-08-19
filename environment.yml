@@ -1,0 +1,23 @@
+name: climae-feu
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - snakemake-minimal
+  - numpy
+  - pandas
+  - scipy
+  - xarray
+  - netcdf4
+  - dask
+  - matplotlib
+  - cartopy
+  - geopandas
+  - shapely
+  - pyproj
+  - rasterio
+  - tifffile
+  - pillow
+  - pip
+  # - pip:
+  #     - <any pip-only extras>
