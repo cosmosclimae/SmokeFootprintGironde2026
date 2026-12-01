@@ -35,7 +35,7 @@ rule all:
         f"{INTERIM}/attribution.nc",
         f"{INTERIM}/fig1_decoupling.png",
         f"{INTERIM}/fig3_diurnal.png",
-        f"{INTERIM}/fig4_Lmap.png",
+        f"{INTERIM}/fig4_relaymap.png",   # REVISION AQAH: nom aligne sur la sortie de rule figures
         f"{INTERIM}/fig5_validation.png",
         f"{INTERIM}/validation.csv",
         f"{INTERIM}/validation_scatter.png",
@@ -48,6 +48,8 @@ rule all:
         f"{INTERIM}/validation_matched.csv",
         f"{INTERIM}/relay_at_stations.csv",
         f"{INTERIM}/fig2_tropomi.png",
+        f"{INTERIM}/footprint_duration.csv",
+        f"{INTERIM}/gating_sensitivity.csv",
 
 
 # --- ERA5-Land-T (CDS) : entrées WBGT, par mois --------------------------
@@ -208,7 +210,7 @@ rule validate_matched:
         thr    = [15.0, 25.0, 50.0],
         nboot  = 2000,
         burned_km2 = config["burned_km2"],
-        tz_shift_hours = 0,   # mets -2 si les dates Atmo sont en heure locale (UTC+2 ete)
+        tz_shift_hours = 0,    # REVISION AQAH: horodatage Atmo en UTC
     script: "scripts/validate_matched_aggregation.py"
  
 # ---------------------------------------------------------------------
@@ -229,7 +231,7 @@ rule relay_at_stations:
         heat_thr  = 28.0,
         smoke_thr = [15.0, 25.0, 50.0],
         min_free  = 3,
-        tz_shift_hours = -2,   # idem : -2 si heure locale
+        tz_shift_hours = 0,    # REVISION AQAH: horodatage Atmo en UTC (verifie: r horaire max sans decalage)
     script: "scripts/compute_relay_at_stations.py"
 
 rule relay_cellday:
@@ -257,4 +259,50 @@ rule tropomi:
         fig = f"{INTERIM}/fig2_tropomi.png",
     params:
         day = "2026-07-26",
+        uvai_min = -1.0,   # REVISION AQAH: script CDSE par defaut AER_AI_340_380 (minVal) ; None = echelle relative
+        uvai_max = 5.0,    # REVISION AQAH: idem (maxVal)
     script: "scripts/plot_tropomi_vs_footprint.py"
+
+
+# ---------------------------------------------------------------------
+# REVISION AQAH (R4.1, R4.2) — empreinte par duree de depassement
+# + sensibilite au seuil du traceur feu w0 + percentiles pre/post episode
+# ---------------------------------------------------------------------
+rule footprint_duration:
+    input:
+        aligned = f"{INTERIM}/aligned.nc",
+        masks   = f"{INTERIM}/masks.nc",
+    output:
+        duration    = f"{INTERIM}/footprint_duration.csv",
+        sensitivity = f"{INTERIM}/gating_sensitivity.csv",
+    params:
+        start = config["smoke_window"]["start"],
+        end   = config["smoke_window"]["end"],
+        pre   = ["2026-07-20", "2026-07-23"],
+        post  = ["2026-08-02", "2026-08-05"],
+        plume_thr  = 2.0,
+        plume_sens = [0.5, 1.0, 2.0, 5.0],
+        hourly_thr = [25.0, 50.0, 90.0],
+        min_hours  = [1, 3, 6, 12, 24],
+        burned_km2 = config["burned_km2"],
+    script: "scripts/compute_footprint_duration.py"
+
+
+# ---------------------------------------------------------------------
+# REVISION AQAH — regle manquante : validation station <-> maille (Table 4, ROC, Fig 5a)
+# (validation.csv etc. etaient listes dans rule all sans regle productrice)
+# ---------------------------------------------------------------------
+rule validate_stations:
+    input:
+        aligned  = f"{INTERIM}/aligned.nc",
+        stations = [
+            f"{RAW}/atmo/occitanie_pm25_horaire.csv",
+            f"{RAW}/atmo/na_pm25_horaire.csv",
+        ],
+    output:
+        csv         = f"{INTERIM}/validation.csv",
+        scatter     = f"{INTERIM}/validation_scatter.png",
+        contingency = f"{INTERIM}/validation_contingency.csv",
+        roc         = f"{INTERIM}/roc_calibration.csv",
+        roc_fig     = f"{INTERIM}/roc_curve.png",
+    script: "scripts/validate_stations.py"
