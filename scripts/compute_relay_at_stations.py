@@ -23,6 +23,13 @@ def load_stations_atmo(files, background_only=True, tz_shift_hours=0):
         c_val=g("valeur","value"); c_inf=g("influence"); c_met=g("metrique")
         c_x,c_y=g("x"),g("y"); c_xl,c_yl=g("x_l93","x_reglementaire"),g("y_l93","y_reglementaire")
         num=lambda s: pd.to_numeric(s.astype(str).str.replace(",",".",regex=False),errors="coerce")
+        # REVISION AQAH: les exports Atmo Occitanie contiennent tous les polluants
+        # (NO2, NOX, NO, PM10, PM2.5, O3, SO2, H2S) -> ne garder que le PM2.5,
+        # sinon des stations sans PM2.5 entrent dans l'analyse et le dedoublonnage
+        # (station,time) moyenne le PM2.5 avec les autres polluants.
+        c_pol=g("nom_poll")
+        if c_pol:
+            df=df[df[c_pol].astype(str).str.contains(r"2[.,]5",regex=True,na=False)].reset_index(drop=True)
         out=pd.DataFrame(index=df.index)
         out["station"]=df[c_st].astype(str)
         out["time"]=pd.to_datetime(df[c_tm],errors="coerce")

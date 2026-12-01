@@ -1,79 +1,109 @@
 #!/usr/bin/env python
-"""Controle panache independant : overlay georeference UVAI TROPOMI + empreinte CAMS.
-Lit un GeoTIFF AER_AI (EPSG:4326, exporte du Copernicus Browser) et superpose
-l'empreinte CAMS plume-gated du meme jour. Snakemake I/O ou standalone.
-"""
-import numpy as np, xarray as xr, tifffile, matplotlib; matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
-try:
-    import cartopy.crs as ccrs, cartopy.feature as cfeature
-    _CARTO=True
-except Exception:
-    _CARTO=False
+"""REVISION AQAH — Fig. 3 : independent plume check, TROPOMI UV Aerosol Index + CAMS fire-tracer plume.
 
-# ---- CONFIG (ou via snakemake) ----
-ALIGNED = "data/interim/aligned.nc"
-UVAI_TIF = "data/raw/tropomi/uvai_2026-07-26.tiff"   # GeoTIFF EPSG:4326
-DAY = "2026-07-26"
+The GeoTIFF exported from the Copernicus Browser can be either
+  * an RGB rendering (jet palette over [UVAI_MIN, UVAI_MAX]) -> inverted back to UVAI, or
+  * a single-band 32-bit float "analytical" export -> used as is.
+UVAI_MIN / UVAI_MAX must match the display range of the Browser visualisation script
+(params uvai_min / uvai_max in the Snakefile). Default Sentinel Hub / CDSE script for
+AER_AI_340_380: minVal = -1, maxVal = 5, ColorRampVisualizer.createBlueRed
+(https://custom-scripts.sentinel-hub.com/sentinel-5p/aer-ai-340-380/script.js).
+If unknown, set them to None: the colour bar is then labelled as a relative scale.
+Values outside [min, max] are saturated in the rendering, so the scale is shown with arrows.
+"""
+import numpy as np, xarray as xr, tifffile, matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib.patheffects as pe
+from matplotlib.lines import Line2D
+
 EXTENT = [-2.5, 6.5, 42.0, 46.9]
-OUT = "data/interim/fig2_tropomi.png"
 FIRES = {"Saumos": (44.92, -0.99), "Biscarrosse": (44.40, -1.16)}
 CITIES = {"Bordeaux": (44.84, -0.58), "Toulouse": (43.60, 1.44), "Montpellier": (43.61, 3.88),
           "Limoges": (45.83, 1.26), "Poitiers": (46.58, 0.34)}
+FS = 7.0
+plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": FS})
 
-def read_uvai(path):
-    pg = tifffile.TiffFile(path).pages[0]; rgb = pg.asarray().astype(float)
-    if rgb.max() > 1.5: rgb = rgb/255.0
-    rgb = np.clip(rgb, 0, 1)
-    tg = {t.name: t.value for t in pg.tags}; ps = tg["ModelPixelScaleTag"]; tp = tg["ModelTiepointTag"]
-    sx, sy = ps[0], ps[1]; X, Y = tp[3], tp[4]; H, W = rgb.shape[:2]
-    return rgb, [X, X+W*sx, Y-H*sy, Y]
 
-def main(aligned=ALIGNED, uvai=UVAI_TIF, day=DAY, out=OUT):
-    try:
-        sm = snakemake                                                # noqa: F821
-        aligned, uvai, out = sm.input.aligned, sm.input.uvai, sm.output.fig
-        day = sm.params.day
-    except NameError:
-        pass
-    rgb, ext = read_uvai(uvai)
-    al = xr.open_dataset(aligned).sel(time=day); lat, lon = al["latitude"].values, al["longitude"].values
-    land = np.isfinite(al["pm2p5_conc"].isel(time=0)).values; pm = al["pm2p5_conc"]; plume = (al["pmwf_conc"] >= 2.0)
-    fp = {t: (((pm >= t) & plume).any("time").values.astype(float)) for t in (25, 50)}
-    for t in fp: fp[t][~land] = 0
-    def deco(ax):
-        for _, (la, lo) in FIRES.items(): ax.plot(lo, la, "^", ms=11, color="#ff2d2d", mec="k", mew=.7, zorder=6)
-        for n, (la, lo) in CITIES.items():
-            ax.plot(lo, la, "o", ms=3, color="k", zorder=6); ax.text(lo+.08, la+.05, n, fontsize=8, zorder=6)
-        ax.set_xlim(EXTENT[:2]); ax.set_ylim(EXTENT[2:]); ax.set_aspect(1/np.cos(np.deg2rad(44.5)))
-    # traceur CAMS a l'heure du passage (~12 UTC) : forme du panache
-    trac = al["pmwf_conc"].sel(time=f"{day}T12:00").values
+def read_uvai(path, vmin, vmax):
+    pg = tifffile.TiffFile(path).pages[0]
+    arr = pg.asarray().astype(float)
+    tg = {t.name: t.value for t in pg.tags}
+    sx, sy = tg["ModelPixelScaleTag"][:2]
+    X, Y = tg["ModelTiepointTag"][3:5]
+    H, W = arr.shape[:2]
+    ext = [X, X + W * sx, Y - H * sy, Y]
+    if arr.ndim == 3 and arr.shape[2] >= 3:              # RGB rendering -> invert jet
+        rgb = arr[..., :3]
+        if rgb.max() > 1.5:
+            rgb = rgb / 255.0
+        lut = matplotlib.colormaps["jet"](np.linspace(0, 1, 512))[:, :3]
+        flat = rgb.reshape(-1, 3)
+        idx = np.empty(len(flat), dtype=int)
+        for i in range(0, len(flat), 20000):
+            d = ((flat[i:i + 20000, None, :] - lut[None]) ** 2).sum(-1)
+            idx[i:i + 20000] = d.argmin(1)
+        t = (idx / 511.0).reshape(H, W)
+        val = t if vmin is None else vmin + t * (vmax - vmin)
+        relative = vmin is None
+    else:                                                 # analytical float export
+        val = arr if arr.ndim == 2 else arr[..., 0]
+        relative = False
+    return val, ext, relative
 
-    fig = plt.figure(figsize=(8.6, 6.8))
-    if _CARTO:
-        proj = ccrs.PlateCarree(); ax = fig.add_axes([.08, .08, .88, .86], projection=proj)
-        ax.set_extent(EXTENT, crs=proj); mk = dict(transform=proj)
-        ax.imshow(rgb, extent=ext, origin="upper", transform=proj, zorder=1)
-        ax.add_feature(cfeature.COASTLINE.with_scale("10m"), lw=.7, edgecolor="white", zorder=4)
-        ax.add_feature(cfeature.BORDERS.with_scale("10m"), lw=.5, ls=":", edgecolor="white", zorder=4)
-        gl = ax.gridlines(draw_labels=True, lw=.3, color="white", alpha=.4); gl.top_labels = gl.right_labels = False
-    else:
-        ax = fig.add_axes([.10, .10, .86, .84]); ax.imshow(rgb, extent=ext, origin="upper", zorder=1)
-        ax.set_xlim(EXTENT[:2]); ax.set_ylim(EXTENT[2:]); ax.set_aspect(1/np.cos(np.deg2rad(44.5)))
-        ax.set_xlabel("longitude (°E)"); ax.set_ylabel("latitude (°N)"); mk = {}
-    ax.contour(lon, lat, np.nan_to_num(trac), levels=[2, 30], colors=["#00e5ff", "#ff00ff"],
-               linewidths=[1.5, 2.2], zorder=5, **mk)
-    for n, (la, lo) in FIRES.items(): ax.plot(lo, la, "^", ms=12, color="#ff2d2d", mec="k", mew=.7, zorder=6, **mk)
+
+def main():
+    sm = snakemake                                                     # noqa: F821
+    day = sm.params.day
+    vmin = getattr(sm.params, "uvai_min", None)
+    vmax = getattr(sm.params, "uvai_max", None)
+    uv, ext, relative = read_uvai(sm.input.uvai, vmin, vmax)
+
+    al = xr.open_dataset(sm.input.aligned).sel(time=f"{day}T12:00")
+    lat, lon = al["latitude"].values, al["longitude"].values
+    trac = np.nan_to_num(al["pmwf_conc"].values)
+
+    import cartopy.crs as ccrs, cartopy.feature as cfeature
+    proj = ccrs.PlateCarree()
+    fig = plt.figure(figsize=(5.15, 3.45))
+    ax = fig.add_axes([0.085, 0.22, 0.89, 0.76], projection=proj)
+    ax.set_extent(EXTENT, crs=proj)
+    H, W = uv.shape
+    xs = np.linspace(ext[0], ext[1], W + 1); ys = np.linspace(ext[3], ext[2], H + 1)
+    cmap = matplotlib.colormaps["jet"]
+    im = ax.pcolormesh(xs, ys, uv, cmap=cmap, vmin=(0 if relative else vmin),
+                       vmax=(1 if relative else vmax), transform=proj, zorder=1, rasterized=True)
+    ax.add_feature(cfeature.COASTLINE.with_scale("10m"), lw=0.7, edgecolor="white", zorder=4)
+    ax.add_feature(cfeature.BORDERS.with_scale("10m"), lw=0.5, ls=":", edgecolor="white", zorder=4)
+    gl = ax.gridlines(draw_labels=True, lw=0.3, color="white", alpha=0.5)
+    gl.top_labels = gl.right_labels = False
+    gl.xlabel_style = gl.ylabel_style = {"size": FS - 0.5}
+
+    ax.contour(lon, lat, trac, levels=[2], colors=["white"], linewidths=[1.1], linestyles="--",
+               transform=proj, zorder=5)
+    ax.contour(lon, lat, trac, levels=[30], colors=["#ff00ff"], linewidths=[1.8], transform=proj, zorder=5)
+    halo = [pe.withStroke(linewidth=1.8, foreground="black")]
+    for n, (la, lo) in FIRES.items():
+        ax.plot(lo, la, "^", ms=8, color="#ff2d2d", mec="k", mew=0.7, transform=proj, zorder=6)
     for n, (la, lo) in CITIES.items():
-        ax.plot(lo, la, "o", ms=3.5, color="w", mec="k", mew=.5, zorder=6, **mk)
-        ax.text(lo+.09, la+.05, n, fontsize=9, color="white", zorder=6,
-                path_effects=[__import__("matplotlib.patheffects", fromlist=["withStroke"]).withStroke(linewidth=1.6, foreground="black")], **mk)
-    ax.legend(handles=[Line2D([], [], color="#ff00ff", lw=2.2, label="CAMS fire tracer ≥ 30 (plume core)"),
-                       Line2D([], [], color="#00e5ff", lw=1.5, label="CAMS fire tracer ≥ 2 (gating outline)"),
-                       Line2D([], [], marker="^", color="#ff2d2d", mec="k", lw=0, ms=10, label="fires")],
-              fontsize=8, loc="lower left", framealpha=.92)
-    ax.set_title(f"TROPOMI UV Aerosol Index + CAMS fire-tracer plume — {day}, ~12 UTC", fontsize=10.5)
-    fig.savefig(out, dpi=150, bbox_inches="tight"); print("->", out)
+        ax.plot(lo, la, "o", ms=3, color="w", mec="k", mew=0.5, transform=proj, zorder=6)
+        ax.text(lo + 0.08, la + 0.05, n, fontsize=FS, color="white", path_effects=halo, transform=proj, zorder=6)
+    ax.legend(handles=[Line2D([], [], color="#ff00ff", lw=1.8, label="CAMS fire tracer ≥ 30 µg m⁻³ (plume core)"),
+                       Line2D([], [], color="white", lw=1.1, ls="--", label="CAMS fire tracer ≥ 2 µg m⁻³ (gating threshold)"),
+                       Line2D([], [], marker="^", color="#ff2d2d", mec="k", lw=0, ms=7, label="Saumos and Biscarrosse fires")],
+              fontsize=FS - 0.5, loc="lower left", framealpha=0.92, facecolor="#f2f2f2")
 
-if __name__ == "__main__": main()
+    cax = fig.add_axes([0.25, 0.12, 0.50, 0.032])
+    cb = fig.colorbar(im, cax=cax, orientation="horizontal", extend=("neither" if relative else "both"))
+    if relative:
+        cb.set_ticks([0, 1]); cb.set_ticklabels(["low", "high"])
+        cb.set_label("TROPOMI UV Aerosol Index (340/380 nm), relative scale", fontsize=FS)
+    else:
+        cb.set_label("TROPOMI UV Aerosol Index (340/380 nm)", fontsize=FS)
+    cb.ax.tick_params(labelsize=FS - 0.5)
+    fig.savefig(sm.output.fig, dpi=300)
+    print("->", sm.output.fig)
+
+
+if __name__ == "__main__":
+    main()
