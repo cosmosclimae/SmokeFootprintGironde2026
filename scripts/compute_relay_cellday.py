@@ -21,11 +21,13 @@ def main():
     heat_thr=float(getattr(sm.params,"heat_thr",28.0))
     smoke_thr=[float(x) for x in getattr(sm.params,"smoke_thr",[15.0,25.0,50.0])]
     min_free=int(getattr(sm.params,"min_free",3))
-    pm=al["pm2p5_conc"]; land=np.isfinite(pm.isel(time=0)).values
+    pm=al["pm2p5_conc"]
+    # REVISION AQAH: land = ERA5-Land cells (WBGT defined); CAMS PM2.5 is also defined over sea
+    land=al["wbgt_sun"].notnull().any("time").values
     H=(al["wbgt_sun"]>=heat_thr); day=al.time.dt.floor("D"); days=np.unique(day.values)
     data={}; rows=[]
     for thr in smoke_thr:
-        S=(pm>=thr)
+        S=(pm>thr)   # REVISION AQAH: strict, as in the EAQI definition used in the text
         heat_d=np.zeros(land.shape); smoke_d=np.zeros(land.shape); relay_d=np.zeros(land.shape)
         aff_d=np.zeros(land.shape);  no3h_d=np.zeros(land.shape);  minwin=np.full(land.shape,np.nan)
         for d in days:

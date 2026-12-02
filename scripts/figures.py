@@ -116,7 +116,7 @@ def main():
     if w0 and w1:
         mk = mk.sel(time=slice(w0, w1)); al = al.sel(time=slice(w0, w1))
     lat, lon = al["latitude"], al["longitude"]
-    land = np.isfinite(al["pm2p5_conc"].isel(time=0)).values
+    land = al["wbgt_sun"].notnull().any("time").values   # REVISION AQAH: ERA5-Land land cells (CAMS PM2.5 is also defined over sea)
     area = cell_area(lat)
     burned_km2 = float(getattr(sm.params, "burned_km2", 340.1))
     try:
@@ -132,7 +132,7 @@ def main():
     ax, proj = carto_ax(fig, [0.075, 0.05, 0.91, 0.93])
     lay = np.zeros(land.shape); handles = []
     for i, (thr, col, lab) in enumerate(levels, start=1):
-        fp = ((pm > thr) & plume).any("time").values
+        fp = ((pm > thr) & plume).any("time").values & land
         km2 = float((xr.DataArray(fp, dims=("latitude", "longitude"), coords={"latitude": lat, "longitude": lon}) * area).sum())
         lay = np.where(fp, i, lay)
         handles.append(Patch(fc=col, ec="none", label=f"{lab} µg m⁻³   (×{km2 / burned_km2:.0f})"))
