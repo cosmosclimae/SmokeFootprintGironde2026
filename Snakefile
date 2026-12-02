@@ -50,6 +50,7 @@ rule all:
         f"{INTERIM}/fig2_tropomi.png",
         f"{INTERIM}/footprint_duration.csv",
         f"{INTERIM}/gating_sensitivity.csv",
+        f"{INTERIM}/amplification_tables_2_S1.csv",
 
 
 # --- ERA5-Land-T (CDS) : entrées WBGT, par mois --------------------------
@@ -286,6 +287,25 @@ rule footprint_duration:
         min_hours  = [1, 3, 6, 12, 24],
         burned_km2 = config["burned_km2"],
     script: "scripts/compute_footprint_duration.py"
+
+
+# ---------------------------------------------------------------------
+# REVISION AQAH — Table 2 et Table S1 : A non gate / gate panache + coincidence kappa
+# ---------------------------------------------------------------------
+rule amplification_tables:
+    input:
+        aligned = f"{INTERIM}/aligned.nc",
+    output:
+        csv = f"{INTERIM}/amplification_tables_2_S1.csv",
+    params:
+        start = config["smoke_window"]["start"],
+        end   = config["smoke_window"]["end"],
+        plume_thr   = 2.0,
+        eaqi_thr    = [15.0, 50.0, 90.0],
+        daily_thr   = [25.0, 15.0],
+        nowcast_thr = [35.5, 55.5, 125.5],
+        burned_km2  = config["burned_km2"],
+    script: "scripts/compute_amplification_tables.py"
 
 
 # ---------------------------------------------------------------------
