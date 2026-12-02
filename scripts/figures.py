@@ -142,10 +142,11 @@ def main():
                   shading="auto", zorder=3, transform=proj, rasterized=True)
     overlay(ax, proj, burned)
     handles.append(Patch(fc="crimson", ec="crimson", alpha=0.75, label=f"burned area, {burned_km2:.0f} km² (CEMS)"))
-    leg = ax.legend(handles=handles, loc="lower left", framealpha=0.95, borderpad=0.6,
+    leg = ax.legend(handles=handles, loc="lower left", framealpha=1.0, borderpad=0.6,
                     title="Hourly PM$_{2.5}$ exceeded at least once\n(plume-associated; ×: multiple of burned area)",
                     title_fontsize=FS - 0.5)
     leg._legend_box.align = "left"
+    leg.set_zorder(20)  # au-dessus du trait de cote et des frontieres (zorder 6)
     locator_inset(fig, [0.745, 0.705, 0.23, 0.26])
     fig.savefig(sm.output.fig1, dpi=300); plt.close(fig)
 
